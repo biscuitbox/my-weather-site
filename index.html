@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>종합 날씨 대시보드</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* ================= CSS 영역 ================= */
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Pretendard', sans-serif; }
+
+        body { background-color: #f0f2f5; display: flex; justify-content: center; padding: 20px; }
+
+        .weather-app {
+            width: 100%;
+            max-width: 500px;
+            border-radius: 20px;
+            padding: 30px;
+            color: white;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            transition: background 0.8s ease, color 0.8s ease;
+        }
+
+        /* 동적 배경 클래스 */
+        .default-bg { background: linear-gradient(to bottom, #74ebd5, #ACB6E5); color: #333; }
+        .clear-bg { background: linear-gradient(to bottom, #2980B9, #6DD5FA, #FFFFFF); color: #333; }
+        .cloud-bg { background: linear-gradient(to bottom, #757F9A, #D7DDE8); color: #333; }
+        .rain-bg { background: linear-gradient(to bottom, #2c3e50, #3498db); color: white; }
+
+        header { display: flex; gap: 10px; margin-bottom: 30px; }
+        input { flex: 1; padding: 12px; border: none; border-radius: 10px; outline: none; background: rgba(255,255,255,0.8); }
+        button { padding: 12px 20px; border: none; border-radius: 10px; background: rgba(0,0,0,0.2); color: inherit; cursor: pointer; font-weight: bold; transition: background 0.2s;}
+        button:hover { background: rgba(0,0,0,0.4); }
+
+        .current-weather { text-align: center; margin-bottom: 30px; }
+        .temp-container { font-size: 4rem; font-weight: bold; margin: 10px 0; text-shadow: 1px 1px 5px rgba(0,0,0,0.1); }
+        .unit { font-size: 2rem; }
+
+        .details-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 30px; }
+        .detail-card { background: rgba(255,255,255,0.25); padding: 15px; border-radius: 15px; text-align: center; font-size: 0.9rem; backdrop-filter: blur(10px); }
+        .detail-card strong { display: block; margin-top: 5px; font-size: 1.1rem; }
+
+        .recommendation, .charts, .weekly-forecast { background: rgba(255,255,255,0.85); color: #333; padding: 20px; border-radius: 15px; margin-bottom: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        h3 { margin-bottom: 10px; font-size: 1.1rem; border-bottom: 2px solid #eee; padding-bottom: 5px; }
+
+        /* 주간 날씨 가로 스크롤 레이아웃 */
+        .weekly-grid { display: flex; overflow-x: auto; gap: 10px; padding-bottom: 10px; margin-top: 15px; }
+        .weekly-grid::-webkit-scrollbar { height: 6px; }
+        .weekly-grid::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.15); border-radius: 3px; }
+        
+        .daily-card {
+            background: rgba(0,0,0,0.05);
+            padding: 15px 10px;
+            border-radius: 10px;
+            text-align: center;
+            min-width: 70px;
+            flex-shrink: 0;
+        }
+        .daily-card .day { font-weight: bold; margin-bottom: 8px; font-size: 0.9rem; }
+        .daily-card .icon { font-size: 1.5rem; margin-bottom: 8px; }
+        .daily-card .temps { font-size: 0.85rem; color: #555; }
+    </style>
+</head>
+<body>
+    <div id="app-container" class="weather-app default-bg">
+        <header>
+            <input type="text" id="city-search" placeholder="도시명 (예: Seoul, Busan)" value="Seoul">
+            <button id="search-btn">검색</button>
+        </header>
+
+        <main>
+            <section class="current-weather">
+                <h1 id="city-name">날씨 정보 불러오는 중...</h1>
+                <div class="temp-container">
+                    <span id="current-temp">--</span><span class="unit">°C</span>
+                </div>
+                <p id="weather-desc">--</p>
+            </section>
+
+            <section class="details-grid">
+                <div class="detail-card">🌬️ 풍속 <br><strong id="wind-speed">-- m/s</strong></div>
+                <div class="detail-card">💧 습도 <br><strong id="humidity">--%</strong></div>
+                <div class="detail-card">🌦️ 강수확률 <br><strong id="precip-prob">--%</strong></div>
+            </section>
+
+            <section class="weekly-forecast">
+                <h3>📅 7일 주간 예보</h3>
+                <div class="weekly-grid" id="weekly-container">
+                    </div>
+            </section>
+
+            <section class="recommendation">
+                <h3>👕 오늘의 옷차림 가이드</h3>
+                <p id="clothes-rec">데이터를 분석하고 있습니다.</p>
+            </section>
+
+            <section class="charts">
+                <h3>📈 시간대별 기온 변화</h3>
+                <canvas id="temp-chart"></canvas>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        let tempChart = null;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchWeatherData('Seoul');
+
+            document.getElementById('search-btn').addEventListener('click', () => {
+                const city = document.getElementById('city-search').value;
+                if(city) fetchWeatherData(city);
+            });
+            
+            document.getElementById('city-search').addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') {
+                    const city = document.getElementById('city-search').value;
+                    if(city) fetchWeatherData(city);
+                }
+            });
+        });
+
+        async function fetchWeatherData(city) {
+            try {
+                // (1) Geocoding
+                const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${city}&count=1&language=ko&format=json`);
+                const geoData = await geoRes.json();
+                
+                if (!geoData.results || geoData.results.length === 0) {
+                    alert('도시를 찾을 수 없습니다. 영문으로 검색해보세요. (예: Tokyo, Busan)');
+                    return;
+                }
+
+                const { latitude, longitude, name } = geoData.results[0];
+
+                // (2) Weather API (daily 파라미터 추가)
+                const weatherRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`);
+                const weatherData = await weatherRes.json();
+
+                updateUI(name, weatherData);
+            } catch (error) {
+                console.error("데이터 오류:", error);
+                alert("날씨 정보를 불러오는 중 오류가 발생했습니다.");
+            }
+        }
+
+        function updateUI(cityName, data) {
+            const current = data.current;
+            
+            document.getElementById('city-name').innerText = cityName;
+            document.getElementById('current-temp').innerText = Math.round(current.temperature_2m);
+            document.getElementById('wind-speed').innerText = `${current.wind_speed_10m}`;
+            document.getElementById('humidity').innerText = `${current.relative_humidity_2m}`;
+            
+            const currentHour = new Date().getHours();
+            const precipProb = data.hourly.precipitation_probability[currentHour];
+            document.getElementById('precip-prob').innerText = `${precipProb}`;
+
+            const weatherInfo = parseWeatherCode(current.weather_code);
+            document.getElementById('weather-desc').innerText = `${weatherInfo.desc} ${weatherInfo.emoji}`;
+
+            document.getElementById('clothes-rec').innerText = getClothingRecommendation(current.temperature_2m);
+
+            const appContainer = document.getElementById('app-container');
+            appContainer.className = 'weather-app'; 
+            appContainer.classList.add(weatherInfo.bgClass);
+
+            updateChart(data.hourly.time, data.hourly.temperature_2m);
+            renderWeeklyForecast(data.daily); // 주간 예보 렌더링 호출
+        }
+
+        // 주간 예보 렌더링 함수
+        function renderWeeklyForecast(dailyData) {
+            const container = document.getElementById('weekly-container');
+            container.innerHTML = ''; // 기존 내용 지우기
+            
+            const days = ['일', '월', '화', '수', '목', '금', '토'];
+
+            // Open-Meteo는 기본적으로 7일치 데이터를 제공합니다.
+            for (let i = 0; i < 7; i++) {
+                const dateObj = new Date(dailyData.time[i]);
+                const dayName = i === 0 ? '오늘' : days[dateObj.getDay()];
+                
+                const weather = parseWeatherCode(dailyData.weather_code[i]);
+                const minTemp = Math.round(dailyData.temperature_2m_min[i]);
+                const maxTemp = Math.round(dailyData.temperature_2m_max[i]);
+
+                container.innerHTML += `
+                    <div class="daily-card">
+                        <div class="day">${dayName}</div>
+                        <div class="icon">${weather.emoji}</div>
+                        <div class="temps">${minTemp}° / ${maxTemp}°</div>
+                    </div>
+                `;
+            }
+        }
+
+        // 날씨 코드 해석 함수 (이모지 반환 추가)
+        function parseWeatherCode(code) {
+            let desc = '맑음'; let bgClass = 'clear-bg'; let emoji = '☀️';
+
+            if (code === 0) { desc = '맑음'; bgClass = 'clear-bg'; emoji = '☀️'; }
+            else if (code >= 1 && code <= 3) { desc = '구름'; bgClass = 'cloud-bg'; emoji = '☁️'; }
+            else if (code >= 45 && code <= 48) { desc = '안개'; bgClass = 'cloud-bg'; emoji = '🌫️'; }
+            else if (code >= 51 && code <= 67) { desc = '비'; bgClass = 'rain-bg'; emoji = '☔'; }
+            else if (code >= 71 && code <= 77) { desc = '눈'; bgClass = 'cloud-bg'; emoji = '❄️'; }
+            else if (code >= 80 && code <= 82) { desc = '소나기'; bgClass = 'rain-bg'; emoji = '🌧️'; }
+            else if (code >= 95 && code <= 99) { desc = '뇌우'; bgClass = 'rain-bg'; emoji = '⚡'; }
+
+            return { desc, bgClass, emoji };
+        }
+
+        function getClothingRecommendation(temp) {
+            if (temp >= 28) return '매우 덥습니다. 민소매, 반팔, 반바지, 린넨 소재 옷을 추천해요. ☀️';
+            if (temp >= 23) return '덥습니다. 반팔, 얇은 셔츠, 반바지, 면바지가 좋아요.';
+            if (temp >= 20) return '따뜻합니다. 얇은 가디건, 긴팔, 면바지, 청바지를 챙기세요.';
+            if (temp >= 17) return '활동하기 좋은 날씨! 얇은 니트, 맨투맨, 가디건, 청바지 추천.';
+            if (temp >= 12) return '조금 쌀쌀해요. 자켓, 가디건, 야상, 스타킹이 필요합니다. 🍂';
+            if (temp >= 9) return '춥습니다. 트렌치코트, 야상, 점퍼, 기모바지를 입으세요.';
+            if (temp >= 5) return '매우 춥습니다. 코트, 가죽자켓, 히트텍, 니트, 레깅스 필수!';
+            return '한파입니다! 패딩, 두꺼운 코트, 목도리, 기모제품으로 무장하세요. ❄️';
+        }
+
+        function updateChart(timeData, tempData) {
+            const currentHour = new Date().getHours();
+            const labels = [];
+            const data = [];
+
+            for (let i = 0; i < 6; i++) {
+                const timeStr = timeData[currentHour + i].substring(11, 16);
+                labels.push(timeStr);
+                data.push(tempData[currentHour + i]);
+            }
+
+            const ctx = document.getElementById('temp-chart').getContext('2d');
+            if (tempChart) tempChart.destroy();
+
+            tempChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: '기온 (°C)',
+                        data: data,
+                        borderColor: '#3498db',
+                        backgroundColor: 'rgba(52, 152, 219, 0.2)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.4
+                    }]
+                },
+                options: { 
+                    responsive: true, 
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { suggestedMin: Math.min(...data) - 2, suggestedMax: Math.max(...data) + 2 }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
